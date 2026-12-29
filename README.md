@@ -49,8 +49,10 @@ Sign in to Pi's `openai-codex` provider with `/login`. Sign in to Claude Code wi
 The displayed values have provider-specific meanings:
 
 - Codex weekly usage is the consumed percentage of the account's weighted weekly allowance.
-- Claude session and weekly usage are the consumed percentages of the five-hour and seven-day subscription windows.
-- Codex limit-reset credits appear when the provider supplies them, including when the count is zero.
+- Claude weekly usage is the consumed percentage of the seven-day subscription window. Model-specific weekly limits, such as `Fable`, follow it, and the five-hour session window comes last when Anthropic reports one. The label of the limit Anthropic marks as currently binding is highlighted.
+- Each provider line lists weekly usage first, in columns of a fixed width, so the Claude and Codex figures line up.
+- Codex limit-reset credits appear only when at least one is available.
+- When Claude Code's login can no longer be used, for example after its refresh token expires, Claude shows `login expired · run claude /login`.
 - Anthropic API-key and OpenRouter limits are different products and are not displayed.
 
 Countdowns use absolute provider reset timestamps. They update at each visible boundary without making additional provider requests, so Pi sessions with the same timestamp stay synchronized.

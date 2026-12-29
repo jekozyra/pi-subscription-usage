@@ -919,3 +919,104 @@ it.effect("identifies usage by account so token refresh keeps it", () =>
     );
   }),
 );
+
+it.effect("reads model-scoped weekly limits and which limit binds", () =>
+  Effect.gen(function* () {
+    const usage = yield* acquire(
+      async () =>
+        new Response(
+          JSON.stringify({
+            five_hour: null,
+            seven_day: goodBody.seven_day,
+            limits: [
+              {
+                kind: "weekly_all",
+                percent: 30,
+                resets_at: "2026-09-18T12:34:56Z",
+                is_active: false,
+              },
+              {
+                kind: "weekly_scoped",
+                percent: 58,
+                resets_at: "2026-09-18T12:34:56Z",
+                is_active: true,
+                scope: { model: { id: null, display_name: "Fable\n" } },
+              },
+              { kind: "weekly_scoped", percent: 500, is_active: false },
+              { kind: "future_kind", is_active: true },
+              "unexpected",
+            ],
+          }),
+        ),
+    );
+
+    assert.equal(usage.sessionUsedPercent, undefined);
+    assert.equal(usage.weeklyActive, false);
+    assert.deepEqual(usage.modelLimits, [
+      {
+        name: "Fable",
+        usedPercent: 58,
+        resetsAtMs: Date.parse("2026-09-18T12:34:56Z"),
+        active: true,
+      },
+    ]);
+  }),
+);
+
+it.effect("keeps weekly usage when the limits list is not an array", () =>
+  Effect.gen(function* () {
+    const usage = yield* acquire(
+      async () =>
+        new Response(JSON.stringify({ ...goodBody, limits: { bad: true } })),
+    );
+    assert.equal(usage.usedPercent, 63.4);
+    assert.equal(usage.modelLimits, undefined);
+  }),
+);
+
+it.effect("shares model limits through the coordinated cache", () =>
+  Effect.gen(function* () {
+    const resetsAtMs = Date.parse("2026-09-18T12:34:56.789Z");
+    const decoded: unknown[] = [];
+    yield* createAcquireClaudeSubscriptionUsage({
+      fetch: async () => new Response(JSON.stringify(goodBody)),
+      resolveAuthentication: oauth(),
+      acquisitionCoordinator: {
+        coordinate: (request) => {
+          const limit = {
+            name: "Fable",
+            usedPercent: 58,
+            resetsAtMs,
+            active: true,
+          };
+          decoded.push(
+            request.decode({
+              usedPercent: 27,
+              resetsAtMs,
+              weeklyActive: false,
+              modelLimits: [limit],
+            }),
+            request.decode({
+              usedPercent: 27,
+              resetsAtMs,
+              modelLimits: [{ ...limit, name: "bad\u0007" }],
+            }),
+          );
+          return Effect.die("stop");
+        },
+      },
+    })().pipe(Effect.exit);
+
+    assert.deepEqual(decoded, [
+      {
+        usedPercent: 27,
+        resetsAtMs,
+        weeklyActive: false,
+        modelLimits: [
+          { name: "Fable", usedPercent: 58, resetsAtMs, active: true },
+        ],
+      },
+      undefined,
+    ]);
+  }),
+);

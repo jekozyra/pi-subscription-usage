@@ -11,6 +11,7 @@ import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  isClaudeCodeLoginExpired,
   readClaudeCodeTokenState,
   resolveClaudeSubscriptionAuthentication,
   usesClaudeCodeCredentials,
@@ -287,5 +288,19 @@ describe("resolveClaudeSubscriptionAuthentication", () => {
         contextWithAuthentication(undefined, false),
       ),
     ).toBe(true);
+  });
+
+  it("recognizes a Claude Code login that can no longer be used", async () => {
+    await writeClaudeCredentials({
+      accessToken: "login-expired-token",
+      expiresAt: 0,
+    });
+    expect(await isClaudeCodeLoginExpired()).toBe(true);
+
+    await writeClaudeCredentials({ accessToken: "login-valid-token" });
+    expect(await isClaudeCodeLoginExpired()).toBe(false);
+
+    await makeConfigDirectory();
+    expect(await isClaudeCodeLoginExpired()).toBe(false);
   });
 });

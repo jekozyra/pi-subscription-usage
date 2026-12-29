@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Releases follow [Semant
 
 ## [Unreleased]
 
+### Added
+
+- Showed Claude's model-specific weekly limits, such as Fable, and highlighted whichever limit Anthropic marks as currently binding
+- Showed `login expired · run claude /login` instead of `unavailable` when Claude Code's login can no longer be used
+
+### Changed
+
+- Aligned the Claude and Codex lines in fixed-width columns with weekly usage first
+- Omitted the Claude session column when Anthropic reports no five-hour window, instead of showing `session unavailable`
+- Hid Codex limit-reset credits when none are available
+
 ## [0.2.0] - 2026-10-24
 
 ### Added

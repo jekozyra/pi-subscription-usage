@@ -3,8 +3,13 @@ import type {
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { Clock, Effect } from "effect";
-import { resolveClaudeSubscriptionAuthentication } from "./claude-code-auth.ts";
+import {
+  isClaudeCodeLoginExpired,
+  resolveClaudeSubscriptionAuthentication,
+  usesClaudeCodeCredentials,
+} from "./claude-code-auth.ts";
 import type { ClaudeCodeTokenRenewalResult } from "./claude-code-token-renewal.ts";
+import type { ClaudeCredentialIdentityResolution } from "./claude-provider-monitor.ts";
 import {
   type AcquireClaudeSubscriptionUsage,
   claudeCredentialFingerprint,
@@ -79,18 +84,21 @@ function credentialFromContext(
   return accountId === undefined ? undefined : { accessToken, accountId };
 }
 
-function claudeCredentialIdentityResolution(ctx: ExtensionContext) {
-  return Effect.tryPromise(() =>
-    resolveClaudeSubscriptionAuthentication(ctx),
-  ).pipe(
-    Effect.map((authentication) => {
-      const fingerprint = claudeCredentialFingerprint(authentication);
-      return fingerprint === undefined
-        ? { kind: "missing" as const }
-        : { kind: "available" as const, fingerprint };
-    }),
-    Effect.catchAll(() => Effect.succeed({ kind: "missing" as const })),
-  );
+function claudeCredentialIdentityResolution(
+  ctx: ExtensionContext,
+): Effect.Effect<ClaudeCredentialIdentityResolution> {
+  return Effect.tryPromise(
+    async (): Promise<ClaudeCredentialIdentityResolution> => {
+      const fingerprint = claudeCredentialFingerprint(
+        await resolveClaudeSubscriptionAuthentication(ctx),
+      );
+      if (fingerprint !== undefined) return { kind: "available", fingerprint };
+      return (await usesClaudeCodeCredentials(ctx)) &&
+        (await isClaudeCodeLoginExpired())
+        ? { kind: "missing", loginExpired: true }
+        : { kind: "missing" };
+    },
+  ).pipe(Effect.catchAll(() => Effect.succeed({ kind: "missing" as const })));
 }
 
 function credentialResolution(ctx: ExtensionContext) {

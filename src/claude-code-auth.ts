@@ -187,6 +187,39 @@ async function readClaudeCodeAuthentication(): Promise<
   };
 }
 
+/**
+ * Whether Claude Code holds a login it can no longer use, such as after its
+ * refresh token expired. Distinguishes this from never having logged in.
+ */
+export async function isClaudeCodeLoginExpired(): Promise<boolean> {
+  const configDirectory =
+    process.env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
+  try {
+    if (!(await isTrustedDirectory(configDirectory))) return false;
+    const text = await readBoundedOwnedFile(
+      join(configDirectory, ".credentials.json"),
+      MAX_CREDENTIAL_BYTES,
+      0o077,
+    );
+    if (text === undefined) return false;
+    const document: unknown = JSON.parse(text);
+    if (typeof document !== "object" || document === null) return false;
+    const oauth = Reflect.get(document, "claudeAiOauth");
+    if (typeof oauth !== "object" || oauth === null) return false;
+    const accessToken = Reflect.get(oauth, "accessToken");
+    const expiresAt = Reflect.get(oauth, "expiresAt");
+    return (
+      typeof accessToken !== "string" ||
+      accessToken.trim() === "" ||
+      typeof expiresAt !== "number" ||
+      !Number.isFinite(expiresAt) ||
+      expiresAt <= Date.now() + TOKEN_EXPIRY_MARGIN_MS
+    );
+  } catch {
+    return false;
+  }
+}
+
 export interface ClaudeCodeTokenState {
   readonly expiresAtMs: number;
   /** Secret; used only in memory to key renewal coordination. */
