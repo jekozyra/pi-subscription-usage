@@ -1,6 +1,6 @@
 {
   "name": "pi-subscription-usage",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A Pi footer for live Codex and Claude subscription usage",
   "keywords": [
     "pi-package",
