@@ -52,6 +52,7 @@ The displayed values have provider-specific meanings:
 - Claude weekly usage is the consumed percentage of the seven-day subscription window. Model-specific weekly limits, such as `Fable`, follow it, and the five-hour session window comes last when Anthropic reports one. The label of the limit Anthropic marks as currently binding is highlighted.
 - Each provider line lists weekly usage first, in columns of a fixed width, so the Claude and Codex figures line up.
 - Codex limit-reset credits appear only when at least one is available.
+- Gemini usage is the consumed percentage of the Google AI Ultra plan's monthly allowance for eligible apps, shared by all Gemini models. The Gemini line appears only when Pi is signed in to the `google-ai-ultra` provider. It reads Google's `getUsagePerUserQuota` endpoint with Pi's own sign-in, every fifteen minutes and after Gemini activity, and never refreshes the token itself. Google describes this allowance as a pilot running through January 9, 2027.
 - When Claude Code's login can no longer be used, for example after its refresh token expires, Claude shows `login expired · run claude /login`.
 - Anthropic API-key and OpenRouter limits are different products and are not displayed.
 

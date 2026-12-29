@@ -1,6 +1,9 @@
 export type WeeklySubscriptionUsageStatus =
   | { readonly kind: "loading" }
-  | { readonly kind: "unavailable"; readonly reason?: "login-expired" }
+  | {
+      readonly kind: "unavailable";
+      readonly reason?: "login-expired" | "signed-out";
+    }
   | {
       readonly kind: "available";
       readonly usedPercent: number;
@@ -23,7 +26,14 @@ export interface ModelUsageLimit {
   readonly active: boolean;
 }
 
-export type MonitoredProviderName = "Codex" | "Claude";
+export type MonitoredProviderName = "Codex" | "Claude" | "Gemini";
+
+/** Gemini is present only when its monitor runs. */
+export type ProviderUsageStatuses = Record<
+  "Claude" | "Codex",
+  WeeklySubscriptionUsageStatus
+> &
+  Partial<Record<"Gemini", WeeklySubscriptionUsageStatus>>;
 
 export interface ProviderSubscriptionUsagePresentation {
   readonly providerName: MonitoredProviderName;
@@ -51,6 +61,8 @@ export interface FooterUsageSegment {
 export interface SubscriptionUsageLines {
   readonly claude: readonly FooterUsageSegment[];
   readonly codex: readonly FooterUsageSegment[];
+  /** Empty unless signed in to the Google AI Ultra plan. */
+  readonly gemini: readonly FooterUsageSegment[];
 }
 
 export function formatResetCountdown(remainingMs: number): string {
@@ -104,6 +116,7 @@ export function presentProviderSubscriptionUsage(
 
 const CLAUDE_SESSION_WINDOW_MS = 5 * 60 * 60_000;
 const WEEKLY_WINDOW_MS = 7 * 24 * 60 * 60_000;
+const MONTHLY_WINDOW_MS = 30 * 24 * 60 * 60_000;
 
 export function usagePaceColor(
   usedPercent: number,
@@ -172,13 +185,12 @@ function renderColumns(
 }
 
 export function presentSubscriptionUsageLines(
-  statuses: Readonly<
-    Record<MonitoredProviderName, WeeklySubscriptionUsageStatus>
-  >,
+  statuses: Readonly<ProviderUsageStatuses>,
   nowMs = Date.now(),
 ): SubscriptionUsageLines {
   const claude = statuses.Claude;
   const codex = statuses.Codex;
+  const gemini = statuses.Gemini;
 
   let claudeLine: FooterUsageSegment[];
   if (claude.kind !== "available") {
@@ -273,7 +285,31 @@ export function presentSubscriptionUsageLines(
       codex.stale ? [{ text: " ~", color: "dim" }] : [],
     );
   }
-  return { claude: claudeLine, codex: codexLine };
+  // Gemini shows once signed in and checked, so it never flashes for others.
+  let geminiLine: FooterUsageSegment[] = [];
+  if (gemini?.kind === "available") {
+    geminiLine = renderColumns(
+      "Gemini  ",
+      [
+        {
+          label: "month",
+          value: usageSegment(
+            gemini.usedPercent,
+            gemini.weeklyWindowResetsAtMs,
+            MONTHLY_WINDOW_MS,
+            nowMs,
+          ),
+        },
+      ],
+      gemini.stale ? [{ text: " ~", color: "dim" }] : [],
+    );
+  } else if (gemini?.kind === "unavailable" && gemini.reason !== "signed-out") {
+    geminiLine = [
+      { text: "Gemini  ", color: "dim" },
+      { text: "unavailable", color: "dim" },
+    ];
+  }
+  return { claude: claudeLine, codex: codexLine, gemini: geminiLine };
 }
 
 /** Backwards-compatible single-provider presentation for the Codex seam. */

@@ -19,6 +19,7 @@ import type {
   AcquireDedicatedWeeklyQuotaUsage,
   CodexCredential,
 } from "./dedicated-weekly-quota-acquisition.ts";
+import type { AcquireGeminiSubscriptionUsage } from "./gemini-subscription-usage.ts";
 import { presentSubscriptionUsageLines } from "./presentation.ts";
 import { makeWeeklySubscriptionUsageSession } from "./weekly-subscription-usage-session.ts";
 
@@ -30,6 +31,7 @@ export interface WeeklySubscriptionUsageDependencies {
   readonly acquireClaudeSubscriptionUsage: (
     ctx: ExtensionContext,
   ) => AcquireClaudeSubscriptionUsage;
+  readonly acquireGeminiSubscriptionUsage?: AcquireGeminiSubscriptionUsage;
   readonly now?: Effect.Effect<number>;
   readonly random?: Effect.Effect<number>;
   /** Checked at session start and every five minutes while it runs. */
@@ -101,6 +103,26 @@ function claudeCredentialIdentityResolution(
   ).pipe(Effect.catchAll(() => Effect.succeed({ kind: "missing" as const })));
 }
 
+/** pi's current Google AI Ultra `Authorization` header, refreshed by pi. */
+function geminiAuthorization(ctx: ExtensionContext) {
+  return Effect.tryPromise(() =>
+    ctx.modelRegistry.getProviderAuth("google-ai-ultra"),
+  ).pipe(
+    Effect.map((auth) => {
+      const headers = auth?.auth.headers;
+      const entry = headers
+        ? Object.entries(headers).find(
+            ([name]) => name.toLowerCase() === "authorization",
+          )
+        : undefined;
+      return typeof entry?.[1] === "string" && entry[1].trim() !== ""
+        ? entry[1]
+        : undefined;
+    }),
+    Effect.catchAll(() => Effect.succeed(undefined)),
+  );
+}
+
 function credentialResolution(ctx: ExtensionContext) {
   return Effect.tryPromise(() =>
     ctx.modelRegistry.getProviderAuth("openai-codex"),
@@ -165,13 +187,15 @@ export function registerWeeklySubscriptionUsage(
       return;
     }
     let lastRendered: string | undefined;
+    const acquireGemini = dependencies.acquireGeminiSubscriptionUsage;
     await run(
       session.start({
         now,
         present: (statuses, currentTime) =>
           Effect.sync(() => {
             const lines = presentSubscriptionUsageLines(statuses, currentTime);
-            const rendered = [lines.claude, lines.codex]
+            const rendered = [lines.claude, lines.codex, lines.gemini]
+              .filter((segments) => segments.length > 0)
               .map((segments) =>
                 segments
                   .map(({ text, color }) => ctx.ui.theme.fg(color, text))
@@ -198,6 +222,17 @@ export function registerWeeklySubscriptionUsage(
             ? {}
             : { random: dependencies.random }),
         }),
+        ...(acquireGemini === undefined
+          ? {}
+          : {
+              makeGeminiDependencies: () => ({
+                resolveAuthorization: geminiAuthorization(ctx),
+                acquireGeminiSubscriptionUsage: acquireGemini,
+                ...(dependencies.random === undefined
+                  ? {}
+                  : { random: dependencies.random }),
+              }),
+            }),
       }),
     );
     startTokenRenewal(ctx);
@@ -217,6 +252,8 @@ export function registerWeeklySubscriptionUsage(
       ctx.model?.provider === "pi-claude-code-provider"
     ) {
       await run(session.refreshAfterActivity("Claude"));
+    } else if (ctx.model?.provider === "google-ai-ultra") {
+      await run(session.refreshAfterActivity("Gemini"));
     }
   });
 
