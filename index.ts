@@ -17,6 +17,7 @@ import {
 } from "./src/claude-code-token-renewal.ts";
 import { createAcquireClaudeSubscriptionUsage } from "./src/claude-subscription-usage-acquisition.ts";
 import { createAcquireDedicatedWeeklyQuotaUsage } from "./src/dedicated-weekly-quota-acquisition.ts";
+import { createAcquireGeminiSubscriptionUsage } from "./src/gemini-subscription-usage.ts";
 import { createFileProviderAcquisitionCoordinator } from "./src/provider-acquisition-coordinator.ts";
 import { registerWeeklySubscriptionUsage } from "./src/register.ts";
 
@@ -158,6 +159,10 @@ export default function piUsage(pi: ExtensionAPI): void {
   registerWeeklySubscriptionUsage(pi, {
     acquireDedicatedWeeklyQuotaUsage: createAcquireDedicatedWeeklyQuotaUsage({
       fetch,
+    }),
+    acquireGeminiSubscriptionUsage: createAcquireGeminiSubscriptionUsage({
+      fetch,
+      acquisitionCoordinator,
     }),
     acquireClaudeSubscriptionUsage: (ctx) =>
       createAcquireClaudeSubscriptionUsage({

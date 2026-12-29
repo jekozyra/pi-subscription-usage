@@ -9,9 +9,8 @@ import {
   TemporaryAcquisitionFailure,
 } from "../src/dedicated-weekly-quota-acquisition.ts";
 import {
-  type MonitoredProviderName,
+  type ProviderUsageStatuses,
   presentSubscriptionUsageLines,
-  type WeeklySubscriptionUsageStatus,
 } from "../src/presentation.ts";
 import {
   makeWeeklySubscriptionUsageSession,
@@ -35,9 +34,7 @@ function sessionDependencies(
     readonly acquireClaude?: Effect.Effect<AcquiredClaudeSubscriptionUsage>;
     readonly now?: Effect.Effect<number>;
     readonly present?: (
-      statuses: Readonly<
-        Record<MonitoredProviderName, WeeklySubscriptionUsageStatus>
-      >,
+      statuses: Readonly<ProviderUsageStatuses>,
       nowMs: number,
     ) => void;
   } = {},
@@ -115,9 +112,7 @@ it.effect("keeps countdowns aligned across sessions", () =>
 test("shutdown interrupts active session work", async () => {
   const session = await Effect.runPromise(makeWeeklySubscriptionUsageSession());
   let finalized = 0;
-  const presentations: Array<
-    Readonly<Record<MonitoredProviderName, WeeklySubscriptionUsageStatus>>
-  > = [];
+  const presentations: Array<Readonly<ProviderUsageStatuses>> = [];
   const start = Effect.runPromise(
     session.start(
       sessionDependencies({
@@ -272,9 +267,7 @@ test("a replacement waits for the previous Scope and suppresses its late publica
   const countFinalization = Effect.sync(() => {
     finalized += 1;
   });
-  const presentations: Array<
-    Readonly<Record<MonitoredProviderName, WeeklySubscriptionUsageStatus>>
-  > = [];
+  const presentations: Array<Readonly<ProviderUsageStatuses>> = [];
   const previousStart = Effect.runPromise(
     session.start(
       sessionDependencies({
@@ -341,9 +334,7 @@ test("only the latest queued start creates monitors and publishes", async () => 
   const firstGate = new Promise<void>((resolve) => {
     releaseFirst = resolve;
   });
-  const presentations: Array<
-    Readonly<Record<MonitoredProviderName, WeeklySubscriptionUsageStatus>>
-  > = [];
+  const presentations: Array<Readonly<ProviderUsageStatuses>> = [];
   const first = Effect.runPromise(
     session.start(
       sessionDependencies({

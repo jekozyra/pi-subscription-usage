@@ -9,8 +9,14 @@ import {
   type CodexProviderMonitorDependencies,
   codexProviderMonitorLayer,
 } from "./codex-provider-monitor.ts";
+import {
+  type GeminiProviderMonitorDependencies,
+  GeminiProviderMonitorService,
+  geminiProviderMonitorLayer,
+} from "./gemini-subscription-usage.ts";
 import type {
   MonitoredProviderName,
+  ProviderUsageStatuses,
   WeeklySubscriptionUsageStatus,
 } from "./presentation.ts";
 import {
@@ -24,11 +30,13 @@ export interface WeeklySubscriptionUsageSessionDependencies {
     ClaudeProviderMonitorDependencies,
     "publish"
   >;
+  readonly makeGeminiDependencies?: () => Omit<
+    GeminiProviderMonitorDependencies,
+    "publish"
+  >;
   readonly now: Effect.Effect<number>;
   readonly present: (
-    statuses: Readonly<
-      Record<MonitoredProviderName, WeeklySubscriptionUsageStatus>
-    >,
+    statuses: Readonly<ProviderUsageStatuses>,
     nowMs: number,
   ) => Effect.Effect<void>;
 }
@@ -52,9 +60,7 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MINUTES = 24 * 60;
 
 function nextCountdownPresentationDelay(
-  statuses: Readonly<
-    Record<MonitoredProviderName, WeeklySubscriptionUsageStatus>
-  >,
+  statuses: Readonly<ProviderUsageStatuses>,
   nowMs: number,
 ): number | undefined {
   let nextDelay: number | undefined;
@@ -85,6 +91,7 @@ interface Session {
   readonly scope: Scope.CloseableScope;
   readonly codexMonitor: ProviderMonitor;
   readonly claudeMonitor: ProviderMonitor;
+  readonly geminiMonitor: ProviderMonitor | undefined;
 }
 
 /** Owns replacement, scoped monitor lifetime, and suppression of late work. */
@@ -125,12 +132,12 @@ export function makeWeeklySubscriptionUsageSession(): Effect.Effect<WeeklySubscr
             let installed = false;
             return yield* Effect.gen(function* () {
               if (id !== nextSessionId) return undefined;
-              const statuses: Record<
-                MonitoredProviderName,
-                WeeklySubscriptionUsageStatus
-              > = {
+              const statuses: ProviderUsageStatuses = {
                 Codex: { kind: "loading" },
                 Claude: { kind: "loading" },
+                ...(dependencies.makeGeminiDependencies === undefined
+                  ? {}
+                  : { Gemini: { kind: "loading" } }),
               };
               const presentCurrent = Effect.gen(function* () {
                 if (session?.id !== id) return;
@@ -182,6 +189,21 @@ export function makeWeeklySubscriptionUsageSession(): Effect.Effect<WeeklySubscr
                 monitorLayers,
                 scope,
               );
+              const geminiDependencies =
+                dependencies.makeGeminiDependencies?.();
+              const geminiMonitor =
+                geminiDependencies === undefined
+                  ? undefined
+                  : Context.get(
+                      yield* Layer.buildWithScope(
+                        geminiProviderMonitorLayer({
+                          ...geminiDependencies,
+                          publish: publish("Gemini"),
+                        }),
+                        scope,
+                      ),
+                      GeminiProviderMonitorService,
+                    );
               if (id !== nextSessionId) return undefined;
               const created = {
                 id,
@@ -191,6 +213,7 @@ export function makeWeeklySubscriptionUsageSession(): Effect.Effect<WeeklySubscr
                   services,
                   ClaudeProviderMonitorService,
                 ),
+                geminiMonitor,
               };
               session = created;
               installed = true;
@@ -208,8 +231,12 @@ export function makeWeeklySubscriptionUsageSession(): Effect.Effect<WeeklySubscr
         yield* runInSessionScope(
           candidate,
           Effect.all(
-            [candidate.codexMonitor.start, candidate.claudeMonitor.start].map(
-              (start) => start.pipe(Effect.catchAllCause(() => Effect.void)),
+            [
+              candidate.codexMonitor.start,
+              candidate.claudeMonitor.start,
+              candidate.geminiMonitor?.start ?? Effect.void,
+            ].map((start) =>
+              start.pipe(Effect.catchAllCause(() => Effect.void)),
             ),
             { concurrency: "unbounded" },
           ).pipe(Effect.asVoid),
@@ -236,13 +263,16 @@ export function makeWeeklySubscriptionUsageSession(): Effect.Effect<WeeklySubscr
         withCurrentSession((candidate) =>
           providerName === "Codex"
             ? candidate.codexMonitor.refreshAfterActivity
-            : candidate.claudeMonitor.refreshAfterActivity,
+            : providerName === "Gemini"
+              ? (candidate.geminiMonitor?.refreshAfterActivity ?? Effect.void)
+              : candidate.claudeMonitor.refreshAfterActivity,
         ),
       refreshForAccountChange: withCurrentSession((candidate) =>
         Effect.all(
           [
             candidate.codexMonitor.refreshForAccountChange,
             candidate.claudeMonitor.refreshForAccountChange,
+            candidate.geminiMonitor?.refreshForAccountChange ?? Effect.void,
           ].map((refresh) =>
             refresh.pipe(Effect.catchAllCause(() => Effect.void)),
           ),

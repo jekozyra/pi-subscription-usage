@@ -6,6 +6,8 @@ All notable changes to this project are documented here. Releases follow [Semant
 
 ### Added
 
+- Showed the Google AI Ultra plan's monthly Gemini allowance when Pi is signed in to `google-ai-ultra`
+
 - Showed Claude's model-specific weekly limits, such as Fable, and highlighted whichever limit Anthropic marks as currently binding
 - Showed `login expired · run claude /login` instead of `unavailable` when Claude Code's login can no longer be used
 

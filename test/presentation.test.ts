@@ -168,6 +168,7 @@ test("subscription footer lines show weekly, session, reset, and credit details"
         { text: "limit resets available: ", color: "dim" },
         { text: "2", color: "accent" },
       ],
+      gemini: [],
     },
   );
 });
