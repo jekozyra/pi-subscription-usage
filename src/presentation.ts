@@ -1,6 +1,6 @@
 export type WeeklySubscriptionUsageStatus =
   | { readonly kind: "loading" }
-  | { readonly kind: "unavailable" }
+  | { readonly kind: "unavailable"; readonly reason?: "login-expired" }
   | {
       readonly kind: "available";
       readonly usedPercent: number;
@@ -9,7 +9,19 @@ export type WeeklySubscriptionUsageStatus =
       readonly sessionUsedPercent?: number;
       readonly sessionWindowResetsAtMs?: number;
       readonly availableLimitResetCredits?: number;
+      /** Weekly limits that apply to one model, such as Fable. */
+      readonly modelLimits?: readonly ModelUsageLimit[];
+      /** Which limit the provider says currently binds. */
+      readonly weeklyActive?: boolean;
+      readonly sessionActive?: boolean;
     };
+
+export interface ModelUsageLimit {
+  readonly name: string;
+  readonly usedPercent: number;
+  readonly resetsAtMs: number;
+  readonly active: boolean;
+}
 
 export type MonitoredProviderName = "Codex" | "Claude";
 
@@ -126,6 +138,39 @@ function usageSegment(
   };
 }
 
+/** Each usage column is padded to this width so both providers line up. */
+const COLUMN_WIDTH = 28;
+
+interface UsageColumn {
+  readonly label: string;
+  readonly value: FooterUsageSegment;
+  readonly active?: boolean;
+}
+
+function renderColumns(
+  heading: string,
+  columns: readonly UsageColumn[],
+  trailing: readonly FooterUsageSegment[] = [],
+): FooterUsageSegment[] {
+  const segments: FooterUsageSegment[] = [{ text: heading, color: "dim" }];
+  columns.forEach((column, index) => {
+    segments.push(
+      {
+        text: `${column.label} `,
+        color: column.active === true ? "accent" : "dim",
+      },
+      column.value,
+    );
+    if (index === columns.length - 1) return;
+    const width = column.label.length + 1 + column.value.text.length;
+    segments.push({
+      text: " ".repeat(Math.max(2, COLUMN_WIDTH - width)),
+      color: "dim",
+    });
+  });
+  return [...segments, ...trailing];
+}
+
 export function presentSubscriptionUsageLines(
   statuses: Readonly<
     Record<MonitoredProviderName, WeeklySubscriptionUsageStatus>
@@ -134,57 +179,99 @@ export function presentSubscriptionUsageLines(
 ): SubscriptionUsageLines {
   const claude = statuses.Claude;
   const codex = statuses.Codex;
-  const claudeLine: FooterUsageSegment[] = [{ text: "Claude  ", color: "dim" }];
-  if (claude.kind !== "available") {
-    claudeLine.push({
-      text: claude.kind === "loading" ? "loading…" : "unavailable",
-      color: "dim",
-    });
-  } else {
-    claudeLine.push({ text: "session ", color: "dim" });
-    claudeLine.push(
-      claude.sessionUsedPercent === undefined
-        ? { text: "unavailable", color: "dim" }
-        : usageSegment(
-            claude.sessionUsedPercent,
-            claude.sessionWindowResetsAtMs,
-            CLAUDE_SESSION_WINDOW_MS,
-            nowMs,
-          ),
-      { text: "      week ", color: "dim" },
-      usageSegment(
-        claude.usedPercent,
-        claude.weeklyWindowResetsAtMs,
-        WEEKLY_WINDOW_MS,
-        nowMs,
-      ),
-    );
-    if (claude.stale) claudeLine.push({ text: " ~", color: "dim" });
-  }
 
-  const codexLine: FooterUsageSegment[] = [{ text: "Codex   ", color: "dim" }];
-  if (codex.kind !== "available") {
-    codexLine.push({
-      text: codex.kind === "loading" ? "loading…" : "unavailable",
-      color: "dim",
-    });
+  let claudeLine: FooterUsageSegment[];
+  if (claude.kind !== "available") {
+    claudeLine = [
+      { text: "Claude  ", color: "dim" },
+      claude.kind === "loading"
+        ? { text: "loading…", color: "dim" }
+        : claude.reason === "login-expired"
+          ? { text: "login expired · run claude /login", color: "warning" }
+          : { text: "unavailable", color: "dim" },
+    ];
   } else {
-    codexLine.push(
-      { text: "week ", color: "dim" },
-      usageSegment(
-        codex.usedPercent,
-        codex.weeklyWindowResetsAtMs,
-        WEEKLY_WINDOW_MS,
-        nowMs,
-      ),
-    );
-    if (codex.availableLimitResetCredits !== undefined) {
-      codexLine.push({
-        text: `      limit resets available: ${codex.availableLimitResetCredits}`,
-        color: "accent",
+    const columns: UsageColumn[] = [
+      {
+        label: "week",
+        value: usageSegment(
+          claude.usedPercent,
+          claude.weeklyWindowResetsAtMs,
+          WEEKLY_WINDOW_MS,
+          nowMs,
+        ),
+        ...(claude.weeklyActive === undefined
+          ? {}
+          : { active: claude.weeklyActive }),
+      },
+      ...(claude.modelLimits ?? []).map((limit) => ({
+        label: limit.name,
+        value: usageSegment(
+          limit.usedPercent,
+          limit.resetsAtMs,
+          WEEKLY_WINDOW_MS,
+          nowMs,
+        ),
+        active: limit.active,
+      })),
+    ];
+    if (claude.sessionUsedPercent !== undefined) {
+      columns.push({
+        label: "session",
+        value: usageSegment(
+          claude.sessionUsedPercent,
+          claude.sessionWindowResetsAtMs,
+          CLAUDE_SESSION_WINDOW_MS,
+          nowMs,
+        ),
+        ...(claude.sessionActive === undefined
+          ? {}
+          : { active: claude.sessionActive }),
       });
     }
-    if (codex.stale) codexLine.push({ text: " ~", color: "dim" });
+    claudeLine = renderColumns(
+      "Claude  ",
+      columns,
+      claude.stale ? [{ text: " ~", color: "dim" }] : [],
+    );
+  }
+
+  let codexLine: FooterUsageSegment[];
+  if (codex.kind !== "available") {
+    codexLine = [
+      { text: "Codex   ", color: "dim" },
+      {
+        text: codex.kind === "loading" ? "loading…" : "unavailable",
+        color: "dim",
+      },
+    ];
+  } else {
+    const columns: UsageColumn[] = [
+      {
+        label: "week",
+        value: usageSegment(
+          codex.usedPercent,
+          codex.weeklyWindowResetsAtMs,
+          WEEKLY_WINDOW_MS,
+          nowMs,
+        ),
+      },
+    ];
+    // Zero credits is the normal state; only an available reset is news.
+    if ((codex.availableLimitResetCredits ?? 0) > 0) {
+      columns.push({
+        label: "limit resets available:",
+        value: {
+          text: String(codex.availableLimitResetCredits),
+          color: "accent",
+        },
+      });
+    }
+    codexLine = renderColumns(
+      "Codex   ",
+      columns,
+      codex.stale ? [{ text: " ~", color: "dim" }] : [],
+    );
   }
   return { claude: claudeLine, codex: codexLine };
 }

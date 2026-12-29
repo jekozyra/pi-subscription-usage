@@ -128,7 +128,7 @@ test("Claude retains its weekly label and shares Codex thresholds", () => {
   );
 });
 
-test("subscription footer lines show session, weekly, reset, and credit details", () => {
+test("subscription footer lines show weekly, session, reset, and credit details", () => {
   const nowMs = Date.UTC(2026, 8, 13, 12);
   assert.deepEqual(
     presentSubscriptionUsageLines(
@@ -154,16 +154,19 @@ test("subscription footer lines show session, weekly, reset, and credit details"
     {
       claude: [
         { text: "Claude  ", color: "dim" },
+        { text: "week ", color: "dim" },
+        { text: "68% · resets 3d4h", color: "warning" },
+        { text: "      ", color: "dim" },
         { text: "session ", color: "dim" },
         { text: "42% · resets 1h23m", color: "success" },
-        { text: "      week ", color: "dim" },
-        { text: "68% · resets 3d4h", color: "warning" },
       ],
       codex: [
         { text: "Codex   ", color: "dim" },
         { text: "week ", color: "dim" },
         { text: "31% · resets 5d2h", color: "success" },
-        { text: "      limit resets available: 2", color: "accent" },
+        { text: "      ", color: "dim" },
+        { text: "limit resets available: ", color: "dim" },
+        { text: "2", color: "accent" },
       ],
     },
   );
@@ -189,4 +192,64 @@ test("loading and unavailable statuses have compact neutral presentations", () =
     text: "Codex wk unavailable",
     color: "dim",
   });
+});
+
+function plain(segments: readonly { text: string }[]): string {
+  return segments.map(({ text }) => text).join("");
+}
+
+test("week columns line up across Claude and Codex and model limits follow", () => {
+  const nowMs = Date.UTC(2026, 11, 29, 17);
+  const lines = presentSubscriptionUsageLines(
+    {
+      Claude: {
+        kind: "available",
+        usedPercent: 30,
+        stale: false,
+        weeklyWindowResetsAtMs: nowMs + (3 * 24 + 8) * 60 * 60_000,
+        weeklyActive: false,
+        modelLimits: [
+          {
+            name: "Fable",
+            usedPercent: 58,
+            resetsAtMs: nowMs + (3 * 24 + 8) * 60 * 60_000,
+            active: true,
+          },
+        ],
+      },
+      Codex: {
+        kind: "available",
+        usedPercent: 0,
+        stale: false,
+        weeklyWindowResetsAtMs: nowMs + (6 * 24 + 7) * 60 * 60_000,
+        availableLimitResetCredits: 0,
+      },
+    },
+    nowMs,
+  );
+
+  assert.equal(
+    plain(lines.claude),
+    "Claude  week 30% · resets 3d8h      Fable 58% · resets 3d8h",
+  );
+  assert.equal(plain(lines.codex), "Codex   week 0% · resets 6d7h");
+  assert.deepEqual(
+    lines.claude.filter(({ color }) => color === "accent"),
+    [{ text: "Fable ", color: "accent" }],
+  );
+  assert.equal(
+    plain(lines.claude).indexOf("week"),
+    plain(lines.codex).indexOf("week"),
+  );
+});
+
+test("an expired Claude Code login says how to fix it", () => {
+  const lines = presentSubscriptionUsageLines({
+    Claude: { kind: "unavailable", reason: "login-expired" },
+    Codex: { kind: "loading" },
+  });
+  assert.deepEqual(lines.claude, [
+    { text: "Claude  ", color: "dim" },
+    { text: "login expired · run claude /login", color: "warning" },
+  ]);
 });

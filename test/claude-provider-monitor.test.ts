@@ -27,12 +27,15 @@ function fixture() {
       credentialFingerprint: "fingerprint-1",
     });
     let identity: string | undefined = "fingerprint-1";
+    let loginExpired = false;
     let reads = 0;
     const statuses: WeeklySubscriptionUsageStatus[] = [];
     const monitor = yield* makeClaudeProviderMonitor({
       resolveCredentialIdentity: Effect.sync(() =>
         identity === undefined
-          ? { kind: "missing" as const }
+          ? loginExpired
+            ? { kind: "missing" as const, loginExpired: true }
+            : { kind: "missing" as const }
           : { kind: "available" as const, fingerprint: identity },
       ),
       acquireClaudeSubscriptionUsage: () => {
@@ -51,6 +54,9 @@ function fixture() {
       reads: () => reads,
       setIdentity: (value: string | undefined) => {
         identity = value;
+      },
+      setLoginExpired: (value: boolean) => {
+        loginExpired = value;
       },
       setAcquisition: (value: typeof acquisition) => {
         acquisition = value;
@@ -522,4 +528,24 @@ it.scoped("coalesces ordinary refreshes and supersedes old identities", () =>
     const latest = f.statuses.at(-1);
     assert.equal(latest?.kind === "available" && latest.usedPercent, 20);
   }),
+);
+
+it.scoped(
+  "reports an expired Claude Code login, then recovers after login",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture();
+      f.setIdentity(undefined);
+      f.setLoginExpired(true);
+      yield* f.monitor.start;
+      assert.deepEqual(f.statuses.at(-1), {
+        kind: "unavailable",
+        reason: "login-expired",
+      });
+
+      f.setIdentity("fingerprint-1");
+      f.setLoginExpired(false);
+      yield* f.monitor.refreshForAccountChange;
+      assert.equal(f.statuses.at(-1)?.kind, "available");
+    }),
 );

@@ -24,7 +24,7 @@ export class ClaudeProviderMonitorService extends Context.Tag(
 )<ClaudeProviderMonitorService, ProviderMonitor>() {}
 
 export type ClaudeCredentialIdentityResolution =
-  | { readonly kind: "missing" }
+  | { readonly kind: "missing"; readonly loginExpired?: boolean }
   | { readonly kind: "available"; readonly fingerprint: string };
 
 export interface ClaudeProviderMonitorDependencies {
@@ -45,13 +45,16 @@ function makeClaudeProviderMonitorAdapter(
   ClaudeSubscriptionUsageAcquisitionError
 > {
   let lastObservedAtMs: number | undefined;
+  let loginExpired = false;
   const usageLifecycle =
     createWeeklySubscriptionUsageLifecycle<AcquiredClaudeSubscriptionUsage>({});
 
   const usageStatus = (): WeeklySubscriptionUsageStatus => {
     const observation = usageLifecycle.current().observation;
     return observation.kind === "none"
-      ? { kind: "unavailable" }
+      ? loginExpired
+        ? { kind: "unavailable", reason: "login-expired" }
+        : { kind: "unavailable" }
       : {
           kind: "available",
           usedPercent: observation.usage.usedPercent,
@@ -63,6 +66,15 @@ function makeClaudeProviderMonitorAdapter(
           ...(observation.usage.sessionResetsAtMs === undefined
             ? {}
             : { sessionWindowResetsAtMs: observation.usage.sessionResetsAtMs }),
+          ...(observation.usage.modelLimits === undefined
+            ? {}
+            : { modelLimits: observation.usage.modelLimits }),
+          ...(observation.usage.weeklyActive === undefined
+            ? {}
+            : { weeklyActive: observation.usage.weeklyActive }),
+          ...(observation.usage.sessionActive === undefined
+            ? {}
+            : { sessionActive: observation.usage.sessionActive }),
         };
   };
 
@@ -131,6 +143,12 @@ function makeClaudeProviderMonitorAdapter(
   return {
     credentialVerification: "before-and-after",
     resolveCredential: dependencies.resolveCredentialIdentity.pipe(
+      Effect.tap((resolution) =>
+        Effect.sync(() => {
+          loginExpired =
+            resolution.kind === "missing" && resolution.loginExpired === true;
+        }),
+      ),
       Effect.map((resolution) =>
         resolution.kind === "missing"
           ? {

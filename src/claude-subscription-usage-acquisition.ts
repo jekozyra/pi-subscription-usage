@@ -4,6 +4,7 @@ import {
   readBoundedResponseBody,
   withFinalizedResponseBody,
 } from "./bounded-response-body.ts";
+import type { ModelUsageLimit } from "./presentation.ts";
 import type {
   CoordinatedAcquisitionAttempt,
   CoordinatedAcquisitionOutcome,
@@ -44,6 +45,9 @@ export interface AcquiredClaudeSubscriptionUsage {
   readonly resetsAtMs: number;
   readonly sessionUsedPercent?: number;
   readonly sessionResetsAtMs?: number;
+  readonly modelLimits?: readonly ModelUsageLimit[];
+  readonly weeklyActive?: boolean;
+  readonly sessionActive?: boolean;
   readonly credentialFingerprint: string;
   readonly observedAtMs?: number;
 }
@@ -131,6 +135,9 @@ interface SharedClaudeSubscriptionUsage {
   readonly resetsAtMs: number;
   readonly sessionUsedPercent?: number;
   readonly sessionResetsAtMs?: number;
+  readonly modelLimits?: readonly ModelUsageLimit[];
+  readonly weeklyActive?: boolean;
+  readonly sessionActive?: boolean;
 }
 
 const ISO_INSTANT_PATTERN =
@@ -183,6 +190,122 @@ const Utilization = Schema.Number.pipe(Schema.between(0, 100));
 
 // Claude Code treats both session fields as nullable: an idle window reports
 // no reset. A null utilization is unknown usage, never zero.
+const MAX_MODEL_LIMITS = 4;
+const MAX_MODEL_NAME_LENGTH = 16;
+
+interface DecodedLimits {
+  readonly modelLimits?: readonly ModelUsageLimit[];
+  readonly weeklyActive?: boolean;
+  readonly sessionActive?: boolean;
+}
+
+function isPercent(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= 100
+  );
+}
+
+function modelName(scope: unknown): string | undefined {
+  if (typeof scope !== "object" || scope === null) return undefined;
+  const model = Reflect.get(scope, "model");
+  if (typeof model !== "object" || model === null) return undefined;
+  const name = Reflect.get(model, "display_name");
+  if (typeof name !== "string") return undefined;
+  const text = name
+    .replace(/\p{Cc}+/gu, " ")
+    .trim()
+    .slice(0, MAX_MODEL_NAME_LENGTH);
+  return text === "" ? undefined : text;
+}
+
+/**
+ * Reads model-scoped weekly limits and which limit binds. Unknown or invalid
+ * entries are skipped rather than failing the whole response.
+ */
+function decodeLimits(value: unknown, now: number): DecodedLimits {
+  if (!Array.isArray(value)) return {};
+  const modelLimits: ModelUsageLimit[] = [];
+  let weeklyActive: boolean | undefined;
+  let sessionActive: boolean | undefined;
+  for (const entry of value) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const kind = Reflect.get(entry, "kind");
+    const active = Reflect.get(entry, "is_active");
+    if (typeof active !== "boolean") continue;
+    if (kind === "weekly_all") weeklyActive = active;
+    else if (kind === "session") sessionActive = active;
+    else if (
+      kind === "weekly_scoped" &&
+      modelLimits.length < MAX_MODEL_LIMITS
+    ) {
+      const name = modelName(Reflect.get(entry, "scope"));
+      const usedPercent = Reflect.get(entry, "percent");
+      const resetsAt = Reflect.get(entry, "resets_at");
+      const resetsAtMs =
+        typeof resetsAt === "string" && isValidIsoInstant(resetsAt)
+          ? Date.parse(resetsAt)
+          : undefined;
+      if (
+        name !== undefined &&
+        isPercent(usedPercent) &&
+        resetsAtMs !== undefined &&
+        resetsAtMs > now
+      ) {
+        modelLimits.push({ name, usedPercent, resetsAtMs, active });
+      }
+    }
+  }
+  return {
+    ...(modelLimits.length === 0 ? {} : { modelLimits }),
+    ...(weeklyActive === undefined ? {} : { weeklyActive }),
+    ...(sessionActive === undefined ? {} : { sessionActive }),
+  };
+}
+
+/** Validates limits read back from the shared cache; undefined if invalid. */
+function decodeSharedLimits(value: object): DecodedLimits | undefined {
+  const modelLimits = Reflect.get(value, "modelLimits");
+  const weeklyActive = Reflect.get(value, "weeklyActive");
+  const sessionActive = Reflect.get(value, "sessionActive");
+  if (weeklyActive !== undefined && typeof weeklyActive !== "boolean")
+    return undefined;
+  if (sessionActive !== undefined && typeof sessionActive !== "boolean")
+    return undefined;
+  let limits: ModelUsageLimit[] | undefined;
+  if (modelLimits !== undefined) {
+    if (!Array.isArray(modelLimits) || modelLimits.length > MAX_MODEL_LIMITS)
+      return undefined;
+    limits = [];
+    for (const limit of modelLimits) {
+      if (typeof limit !== "object" || limit === null) return undefined;
+      const name = Reflect.get(limit, "name");
+      const usedPercent = Reflect.get(limit, "usedPercent");
+      const resetsAtMs = Reflect.get(limit, "resetsAtMs");
+      const active = Reflect.get(limit, "active");
+      if (
+        typeof name !== "string" ||
+        name === "" ||
+        name.length > MAX_MODEL_NAME_LENGTH ||
+        /\p{Cc}/u.test(name) ||
+        !isPercent(usedPercent) ||
+        !Number.isSafeInteger(resetsAtMs) ||
+        resetsAtMs <= 0 ||
+        typeof active !== "boolean"
+      )
+        return undefined;
+      limits.push({ name, usedPercent, resetsAtMs, active });
+    }
+  }
+  return {
+    ...(limits === undefined ? {} : { modelLimits: limits }),
+    ...(weeklyActive === undefined ? {} : { weeklyActive }),
+    ...(sessionActive === undefined ? {} : { sessionActive }),
+  };
+}
+
 const ClaudeUsageBody = Schema.Struct({
   five_hour: Schema.optional(
     Schema.NullOr(
@@ -196,6 +319,8 @@ const ClaudeUsageBody = Schema.Struct({
     utilization: Utilization,
     resets_at: IsoInstant,
   }),
+  // Decoded leniently: an unfamiliar entry must not hide the weekly usage.
+  limits: Schema.optional(Schema.Unknown),
 });
 
 function oauthKey(
@@ -404,9 +529,11 @@ export function createAcquireClaudeSubscriptionUsage(
           diagnostic: "seven_day.resets_at is not in the future",
         });
       }
+      const limits = decodeLimits(body.limits, now);
       return {
         usedPercent: body.seven_day.utilization,
         resetsAtMs,
+        ...limits,
         ...(body.five_hour == null ||
         body.five_hour.utilization === null ||
         (sessionResetsAtMs !== undefined && sessionResetsAtMs <= now)
@@ -462,12 +589,22 @@ export function createAcquireClaudeSubscriptionUsage(
             (Number.isSafeInteger(sessionResetsAtMs) &&
               sessionResetsAtMs > 0 &&
               sessionResetsAtMs <= 8_640_000_000_000_000))))
-      ? {
-          usedPercent,
-          resetsAtMs,
-          ...(sessionUsedPercent === undefined ? {} : { sessionUsedPercent }),
-          ...(sessionResetsAtMs === undefined ? {} : { sessionResetsAtMs }),
-        }
+      ? (() => {
+          const limits = decodeSharedLimits(value);
+          return limits === undefined
+            ? undefined
+            : {
+                usedPercent,
+                resetsAtMs,
+                ...(sessionUsedPercent === undefined
+                  ? {}
+                  : { sessionUsedPercent }),
+                ...(sessionResetsAtMs === undefined
+                  ? {}
+                  : { sessionResetsAtMs }),
+                ...limits,
+              };
+        })()
       : undefined;
   };
 
@@ -500,6 +637,15 @@ export function createAcquireClaudeSubscriptionUsage(
                   ...(exit.value.sessionResetsAtMs === undefined
                     ? {}
                     : { sessionResetsAtMs: exit.value.sessionResetsAtMs }),
+                  ...(exit.value.modelLimits === undefined
+                    ? {}
+                    : { modelLimits: exit.value.modelLimits }),
+                  ...(exit.value.weeklyActive === undefined
+                    ? {}
+                    : { weeklyActive: exit.value.weeklyActive }),
+                  ...(exit.value.sessionActive === undefined
+                    ? {}
+                    : { sessionActive: exit.value.sessionActive }),
                 },
               });
             }

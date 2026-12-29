@@ -185,7 +185,7 @@ test("session start adapts Pi authentication and quota presentation", async () =
   ]);
   assert.deepEqual(f.statuses.at(-1), {
     key: "pi-subscription-usage",
-    text: "Claude  session 42% · resets 8m      week 80% · resets 16m\nCodex   week 63% · resets 16m      limit resets available: 2",
+    text: "Claude  week 80% · resets 16m       session 42% · resets 8m\nCodex   week 63% · resets 16m       limit resets available: 2",
   });
   await f.emit("session_shutdown");
 });
@@ -196,7 +196,7 @@ test("missing Codex authentication remains unavailable without delaying Claude",
   await f.emit("session_start");
   assert.deepEqual(f.statuses.at(-1), {
     key: "pi-subscription-usage",
-    text: "Claude  session 42% · resets 8m      week 80% · resets 16m\nCodex   unavailable",
+    text: "Claude  week 80% · resets 16m       session 42% · resets 8m\nCodex   unavailable",
   });
   assert.equal(f.observedCredentials.length, 0);
   await f.emit("session_shutdown");
@@ -219,7 +219,7 @@ test("provider names and independently colored details compose without a separat
   await f.emit("session_start");
   assert.equal(
     f.statuses.at(-1)?.text,
-    "[dim:Claude  ][dim:session ][success:42% · resets 8m][dim:      week ][success:80% · resets 16m]\n[dim:Codex   ][dim:week ][success:63% · resets 16m][accent:      limit resets available: 2]",
+    "[dim:Claude  ][dim:week ][success:80% · resets 16m][dim:       ][dim:session ][success:42% · resets 8m]\n[dim:Codex   ][dim:week ][success:63% · resets 16m][dim:       ][dim:limit resets available: ][accent:2]",
   );
   await f.emit("session_shutdown");
 });
@@ -232,7 +232,7 @@ test("a failed provider remains independently presentable", async () => {
   await f.emit("session_start");
   assert.equal(
     f.statuses.at(-1)?.text,
-    "Claude  unavailable\nCodex   week 63% · resets 16m      limit resets available: 2",
+    "Claude  unavailable\nCodex   week 63% · resets 16m       limit resets available: 2",
   );
   await f.emit("session_shutdown");
 });
@@ -244,7 +244,7 @@ test("a provider defect does not reorder or recolor the other provider", async (
   await f.emit("session_start");
   assert.equal(
     f.statuses.at(-1)?.text,
-    "[dim:Claude  ][dim:unavailable]\n[dim:Codex   ][dim:week ][success:63% · resets 16m][accent:      limit resets available: 2]",
+    "[dim:Claude  ][dim:unavailable]\n[dim:Codex   ][dim:week ][success:63% · resets 16m][dim:       ][dim:limit resets available: ][accent:2]",
   );
   await f.emit("session_shutdown");
 });
@@ -380,7 +380,7 @@ test("responses from another provider are ignored", async () => {
   });
   assert.equal(
     f.statuses.at(-1)?.text,
-    "Claude  session 42% · resets 8m      week 80% · resets 16m\nCodex   week 63% · resets 16m      limit resets available: 2",
+    "Claude  week 80% · resets 16m       session 42% · resets 8m\nCodex   week 63% · resets 16m       limit resets available: 2",
   );
   await f.emit("session_shutdown");
 });
